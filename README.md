@@ -2,3 +2,39 @@
 
 Reads a software factory's attempt log (JSON Lines) and reports how the factory is doing.
 Python 3.11+, standard library only. Run tests with `python3 -m unittest discover -s tests -t .`
+
+## Usage
+
+```sh
+python3 -m floorreport LOG [--html OUT]
+```
+
+`LOG` is a path to an attempt log file in JSON Lines format, one JSON object
+per line with the keys `story`, `attempt`, `model`, `verdict`, `started`, and
+`ended` (UTC timestamps like `2026-12-26T14:00:00Z`), plus an optional
+`reason`.
+
+The command prints a plain text report to stdout:
+
+```
+Stories: 3
+Landed: 3
+Attempts: 5
+First-pass rate: 33%
+Rework rate: 60%
+Time: 3m 05s
+  dev-agent: 5 attempts, 3 passes
+```
+
+With `--html OUT`, it also writes a self-contained HTML report page to
+`OUT`, encoded as UTF-8.
+
+Example:
+
+```sh
+python3 -m floorreport attempts.jsonl
+python3 -m floorreport attempts.jsonl --html report.html
+```
+
+Exit codes: `0` on success; `2` when the log file is missing or contains a
+bad line (a message is printed to stderr and no report is written).

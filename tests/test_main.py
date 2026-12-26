@@ -1,0 +1,165 @@
+"""Tests for floorreport.__main__ (the command line)."""
+
+from __future__ import annotations
+
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+
+from floorreport.__main__ import main
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+FIXTURE_LOG = """\
+{"story": "S1", "attempt": 1, "model": "dev-agent", "verdict": "PASS", "started": "2026-12-26T14:00:00Z", "ended": "2026-12-26T14:01:00Z"}
+{"story": "S2", "attempt": 1, "model": "dev-agent", "verdict": "FAIL", "started": "2026-12-26T14:01:00Z", "ended": "2026-12-26T14:02:00Z"}
+{"story": "S2", "attempt": 2, "model": "dev-agent", "verdict": "PASS", "started": "2026-12-26T14:02:00Z", "ended": "2026-12-26T14:02:30Z"}
+{"story": "S3", "attempt": 2, "model": "dev-agent", "verdict": "FAIL", "started": "2026-12-26T14:02:30Z", "ended": "2026-12-26T14:02:50Z"}
+{"story": "S3", "attempt": 3, "model": "dev-agent", "verdict": "PASS", "started": "2026-12-26T14:02:50Z", "ended": "2026-12-26T14:03:05Z"}
+"""
+
+
+class MainTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmpdir = self._tmp.name
+        self.addCleanup(self._tmp.cleanup)
+
+    def _write_log(self, content: str = FIXTURE_LOG) -> str:
+        path = os.path.join(self.tmpdir, "log.jsonl")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(content)
+        return path
+
+    def _run(self, argv: list[str]) -> tuple[int, str, str]:
+        """Run main(argv) capturing stdout and stderr; return (code, out, err)."""
+        old_stdout, old_stderr = sys.stdout, sys.stderr
+        sys.stdout = io.StringIO()
+        sys.stderr = io.StringIO()
+        try:
+            code = main(argv)
+            return code, sys.stdout.getvalue(), sys.stderr.getvalue()
+        finally:
+            sys.stdout, sys.stderr = old_stdout, old_stderr
+
+    def test_prints_text_report_and_exits_zero(self):
+        log = self._write_log()
+        code, out, err = self._run([log])
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertEqual(out.split("\n")[:6], [
+            "Stories: 3",
+            "Landed: 3",
+            "Attempts: 5",
+            "First-pass rate: 33%",
+            "Rework rate: 60%",
+            "Time: 3m 05s",
+        ])
+
+    def test_stdout_ends_with_exactly_one_newline(self):
+        log = self._write_log()
+        code, out, _ = self._run([log])
+        self.assertEqual(code, 0)
+        self.assertTrue(out.endswith("\n"))
+        self.assertFalse(out.endswith("\n\n"))
+
+    def test_html_written_as_utf8(self):
+        log = self._write_log()
+        html_path = os.path.join(self.tmpdir, "report.html")
+        code, out, _ = self._run([log, "--html", html_path])
+        self.assertEqual(code, 0)
+        with open(html_path, "r", encoding="utf-8") as handle:
+            page = handle.read()
+        self.assertIn("<!doctype html>", page)
+        self.assertIn("<title>Floor Report</title>", page)
+        self.assertIn("S1", page)
+
+    def test_bad_line_exits_two_with_line_n_on_stderr(self):
+        log = self._write_log(
+            FIXTURE_LOG + '{"story": "S4", broken\n'
+        )
+        code, out, err = self._run([log])
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("line 6", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_missing_file_exits_two_naming_file(self):
+        missing = os.path.join(self.tmpdir, "no-such-log.jsonl")
+        code, out, err = self._run([missing])
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn(missing, err)
+        self.assertNotIn("Traceback", err)
+
+    def test_bad_log_does_not_create_html_file(self):
+        log = self._write_log(
+            FIXTURE_LOG + '{"story": "S4", broken\n'
+        )
+        html_path = os.path.join(self.tmpdir, "report.html")
+        code, _, _ = self._run([log, "--html", html_path])
+        self.assertEqual(code, 2)
+        self.assertFalse(os.path.exists(html_path))
+
+    def test_missing_file_does_not_create_html_file(self):
+        missing = os.path.join(self.tmpdir, "no-such-log.jsonl")
+        html_path = os.path.join(self.tmpdir, "report.html")
+        code, _, _ = self._run([missing, "--html", html_path])
+        self.assertEqual(code, 2)
+        self.assertFalse(os.path.exists(html_path))
+
+
+class ModuleTests(unittest.TestCase):
+    """End-to-end checks through `python3 -m floorreport`."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmpdir = self._tmp.name
+        self.addCleanup(self._tmp.cleanup)
+
+    def _run_module(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, "-m", "floorreport", *args],
+            capture_output=True,
+            text=True,
+            cwd=REPO_ROOT,
+        )
+
+    def test_module_prints_report_exits_zero(self):
+        log = os.path.join(self.tmpdir, "log.jsonl")
+        with open(log, "w", encoding="utf-8") as handle:
+            handle.write(FIXTURE_LOG)
+        result = self._run_module(log)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, "")
+        self.assertTrue(result.stdout.startswith("Stories: 3"))
+        self.assertEqual(result.stdout[-1], "\n")
+
+    def test_module_bad_log_no_traceback_exit_two(self):
+        log = os.path.join(self.tmpdir, "log.jsonl")
+        with open(log, "w", encoding="utf-8") as handle:
+            handle.write(FIXTURE_LOG + "not json\n")
+        result = self._run_module(log)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("line 6", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_module_html_flag(self):
+        log = os.path.join(self.tmpdir, "log.jsonl")
+        with open(log, "w", encoding="utf-8") as handle:
+            handle.write(FIXTURE_LOG)
+        html_path = os.path.join(self.tmpdir, "report.html")
+        result = self._run_module(log, "--html", html_path)
+        self.assertEqual(result.returncode, 0)
+        with open(html_path, "r", encoding="utf-8") as handle:
+            page = handle.read()
+        self.assertIn("<!doctype html>", page)
+
+
+if __name__ == "__main__":
+    unittest.main()
