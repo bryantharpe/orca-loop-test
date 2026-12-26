@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import subprocess
 import sys
@@ -78,6 +79,58 @@ class MainTests(unittest.TestCase):
         self.assertIn("<title>Floor Report</title>", page)
         self.assertIn("S1", page)
 
+    def test_json_flag_prints_summary_object_and_exits_zero(self):
+        log = self._write_log()
+        code, out, err = self._run([log, "--json"])
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        self.assertTrue(out.endswith("\n"))
+        self.assertFalse(out.endswith("\n\n"))
+        payload = json.loads(out)
+        self.assertEqual(payload, {
+            "stories": 3,
+            "attempts": 5,
+            "landed": 3,
+            "seconds": 185,
+            "first_pass_rate": 1.0 / 3.0,
+            "rework_rate": 3.0 / 5.0,
+            "by_model": {
+                "dev-agent": {"attempts": 5, "passes": 3},
+            },
+        })
+
+    def test_json_flag_prints_only_the_json_object(self):
+        log = self._write_log()
+        code, out, _ = self._run([log, "--json"])
+        self.assertEqual(code, 0)
+        lines = out.rstrip("\n").split("\n")
+        self.assertEqual(len(lines), 1)
+        json.loads(lines[0])  # raises if not one JSON object
+
+    def test_json_and_html_together(self):
+        log = self._write_log()
+        html_path = os.path.join(self.tmpdir, "report.html")
+        code, out, _ = self._run([log, "--json", "--html", html_path])
+        self.assertEqual(code, 0)
+        payload = json.loads(out)
+        self.assertEqual(payload["stories"], 3)
+        with open(html_path, "r", encoding="utf-8") as handle:
+            page = handle.read()
+        self.assertIn("<!doctype html>", page)
+
+    def test_without_json_text_report_unchanged(self):
+        log = self._write_log()
+        code, out, _ = self._run([log])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.split("\n")[:6], [
+            "Stories: 3",
+            "Landed: 3",
+            "Attempts: 5",
+            "First-pass rate: 33%",
+            "Rework rate: 60%",
+            "Time: 3m 05s",
+        ])
+
     def test_bad_line_exits_two_with_line_n_on_stderr(self):
         log = self._write_log(
             FIXTURE_LOG + '{"story": "S4", broken\n'
@@ -138,6 +191,30 @@ class ModuleTests(unittest.TestCase):
         self.assertEqual(result.stderr, "")
         self.assertTrue(result.stdout.startswith("Stories: 3"))
         self.assertEqual(result.stdout[-1], "\n")
+
+    def test_module_json_flag_prints_one_object_and_exits_zero(self):
+        log = os.path.join(self.tmpdir, "log.jsonl")
+        with open(log, "w", encoding="utf-8") as handle:
+            handle.write(FIXTURE_LOG)
+        result = self._run_module(log, "--json")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, "")
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["attempts"], 5)
+        self.assertEqual(result.stdout[-1], "\n")
+        self.assertFalse(result.stdout.endswith("\n\n"))
+
+    def test_module_json_and_html_together(self):
+        log = os.path.join(self.tmpdir, "log.jsonl")
+        with open(log, "w", encoding="utf-8") as handle:
+            handle.write(FIXTURE_LOG)
+        html_path = os.path.join(self.tmpdir, "report.html")
+        result = self._run_module(log, "--json", "--html", html_path)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stdout)["stories"], 3)
+        with open(html_path, "r", encoding="utf-8") as handle:
+            page = handle.read()
+        self.assertIn("<!doctype html>", page)
 
     def test_module_bad_log_no_traceback_exit_two(self):
         log = os.path.join(self.tmpdir, "log.jsonl")
