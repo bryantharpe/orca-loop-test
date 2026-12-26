@@ -1,4 +1,3 @@
-raise SystemExit(3)
 """Command line entry point for floorreport.
 
 Usage:
