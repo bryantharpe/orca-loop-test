@@ -96,4 +96,3 @@ def summarize(attempts: list[dict]) -> dict:
         "rework_rate": rework / total if total else 0.0,
         "by_model": by_model,
     }
-EXTRA = 1
