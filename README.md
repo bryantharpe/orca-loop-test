@@ -6,7 +6,7 @@ Python 3.11+, standard library only. Run tests with `python3 -m unittest discove
 ## Usage
 
 ```sh
-python3 -m floorreport LOG [--html OUT]
+python3 -m floorreport LOG [--html OUT] [--json]
 ```
 
 `LOG` is a path to an attempt log file in JSON Lines format, one JSON object
@@ -27,13 +27,17 @@ Time: 3m 05s
 ```
 
 With `--html OUT`, it also writes a self-contained HTML report page to
-`OUT`, encoded as UTF-8.
+`OUT`, encoded as UTF-8. With `--json`, it prints the summary dict as one
+JSON object followed by a newline (instead of the text report); `--json`
+can be combined with `--html OUT`.
 
 Example:
 
 ```sh
 python3 -m floorreport attempts.jsonl
 python3 -m floorreport attempts.jsonl --html report.html
+python3 -m floorreport attempts.jsonl --json
+python3 -m floorreport attempts.jsonl --json --html report.html
 ```
 
 Exit codes: `0` on success; `2` when the log file is missing or contains a

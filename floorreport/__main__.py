@@ -1,10 +1,12 @@
 """Command line entry point for floorreport.
 
 Usage:
-    python3 -m floorreport LOG [--html OUT]
+    python3 -m floorreport LOG [--html OUT] [--json]
 
 Prints the plain text report for LOG to stdout. With --html OUT, also
-writes the standalone HTML report page to OUT as UTF-8.
+writes the standalone HTML report page to OUT as UTF-8. With --json,
+prints the summary dict as one JSON object (followed by a newline)
+instead of the text report.
 
 Exit codes:
     0  success
@@ -14,6 +16,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 
 from .core import load_attempts, summarize
@@ -41,6 +44,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="also write the standalone HTML report page to this path (UTF-8)",
     )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="print the summary as one JSON object to stdout "
+        "instead of the text report",
+    )
     return parser
 
 
@@ -59,7 +68,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     summary = summarize(attempts)
-    sys.stdout.write(render_text(summary) + "\n")
+    if args.json:
+        sys.stdout.write(json.dumps(summary) + "\n")
+    else:
+        sys.stdout.write(render_text(summary) + "\n")
 
     if args.html:
         with open(args.html, "w", encoding="utf-8") as handle:
